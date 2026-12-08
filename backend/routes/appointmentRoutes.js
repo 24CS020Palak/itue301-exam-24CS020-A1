@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 
 const Appointment = require("../models/Appointment");
 const Doctor = require("../models/Doctor");
+const User = require("../models/User");
 
 const authGuard = require("../middleware/authGuard");
 const authorize = require("../middleware/authorize");
@@ -13,7 +14,9 @@ const appointmentEvents = require("../events/appointmentEvents");
 
 const router = express.Router();
 
-// POST: Book appointment
+// ==========================================
+// POST: Book appointment (Patient only)
+// ==========================================
 router.post(
   "/",
   authGuard,
@@ -23,7 +26,6 @@ router.post(
     try {
       const { doctorId, date, timeSlot, visitType } = req.body;
 
-      // Check doctor
       const doctor = await Doctor.findById(doctorId);
 
       if (!doctor || !doctor.isAvailable) {
@@ -39,7 +41,7 @@ router.post(
         "T00:00:00.000Z"
       );
 
-      // Check existing booking
+      // Check duplicate booking
       const existing = await Appointment.findOne({
         doctorId,
         date: appointmentDate,
@@ -59,7 +61,7 @@ router.post(
         ? Math.round(doctor.consultationFee * 0.8)
         : doctor.consultationFee;
 
-      // Generate appointment number
+      // Generate unique appointment number
       const appointmentNo =
         "MS" + Date.now() +
         Math.floor(100 + Math.random() * 900);
@@ -74,19 +76,17 @@ router.post(
         fee
       });
 
-      const responseData = {
+      // Send successful response immediately
+      res.status(201).json({
         success: true,
         message: "Appointment booked successfully",
         appointment: {
           ...appointment.toObject(),
           doctorName: doctor.name
         }
-      };
+      });
 
-      // Send response without waiting for reminder
-      res.status(201).json(responseData);
-
-      // Schedule background event after response
+      // Trigger background reminder asynchronously
       setImmediate(() => {
         appointmentEvents.emit("appointment-booked", {
           appointmentNo,
@@ -109,7 +109,9 @@ router.post(
   }
 );
 
+// ==========================================
 // GET: Patient's appointments
+// ==========================================
 router.get(
   "/my",
   authGuard,
@@ -133,10 +135,50 @@ router.get(
   }
 );
 
-// PATCH: Cancel appointment - owner only
+// ==========================================
+// GET: Logged-in doctor's appointments
+// ==========================================
+router.get(
+  "/doctor",
+  authGuard,
+  authorize("doctor"),
+  async (req, res, next) => {
+    try {
+      const user = await User.findById(req.user.id)
+        .select("doctorId");
+
+      if (!user || !user.doctorId) {
+        return res.status(403).json({
+          success: false,
+          message: "Doctor profile is not linked to this account"
+        });
+      }
+
+      const appointments = await Appointment.find({
+        doctorId: user.doctorId
+      })
+        .populate("patientId", "name email phone")
+        .populate("doctorId", "name specialization")
+        .sort({ date: 1, timeSlot: 1 });
+
+      res.status(200).json({
+        success: true,
+        appointments
+      });
+
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// ==========================================
+// PATCH: Cancel appointment (Owner only)
+// ==========================================
 router.patch(
   "/:id/cancel",
   authGuard,
+  authorize("patient"),
   async (req, res, next) => {
     try {
       if (!mongoose.isValidObjectId(req.params.id)) {
@@ -157,9 +199,7 @@ router.patch(
         });
       }
 
-      if (
-        appointment.patientId.toString() !== req.user.id
-      ) {
+      if (appointment.patientId.toString() !== req.user.id) {
         return res.status(403).json({
           success: false,
           message: "You cannot cancel another patient's appointment"
@@ -188,21 +228,32 @@ router.patch(
   }
 );
 
-// PATCH: Update appointment status - doctor only
+// ==========================================
+// PATCH: Update appointment status (Doctor)
+// ==========================================
 router.patch(
   "/:id/status",
   authGuard,
   authorize("doctor"),
   async (req, res, next) => {
     try {
-      const { status } = req.body;
+      if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid appointment ID"
+        });
+      }
 
-      const statusOrder = [
-        "booked",
-        "checked-in",
-        "in-consultation",
-        "completed"
-      ];
+      // Get linked doctor profile
+      const user = await User.findById(req.user.id)
+        .select("doctorId");
+
+      if (!user || !user.doctorId) {
+        return res.status(403).json({
+          success: false,
+          message: "Doctor profile is not linked"
+        });
+      }
 
       const appointment = await Appointment.findById(
         req.params.id
@@ -215,12 +266,34 @@ router.patch(
         });
       }
 
+      // Verify appointment belongs to this doctor
+      if (
+        appointment.doctorId.toString() !==
+        user.doctorId.toString()
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot update another doctor's appointment"
+        });
+      }
+
+      // Allowed status sequence
+      const statusOrder = [
+        "booked",
+        "checked-in",
+        "in-consultation",
+        "completed"
+      ];
+
       const currentIndex = statusOrder.indexOf(
         appointment.status
       );
 
-      const newIndex = statusOrder.indexOf(status);
+      const newIndex = statusOrder.indexOf(
+        req.body.status
+      );
 
+      // Only next status is allowed
       if (
         currentIndex === -1 ||
         newIndex !== currentIndex + 1
@@ -231,12 +304,12 @@ router.patch(
         });
       }
 
-      appointment.status = status;
+      appointment.status = req.body.status;
       await appointment.save();
 
       res.status(200).json({
         success: true,
-        message: "Appointment status updated",
+        message: "Appointment status updated successfully",
         appointment
       });
 

@@ -1,40 +1,28 @@
-
-import { Link, useNavigate } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
-function NavBar() {
-  const { user, token, logout } = useAuth();
+export default function NavBar() {
+  const { user, role, logout } = useAuth();
   const navigate = useNavigate();
-
-  const handleLogout = () => {
-    logout();
-    navigate("/");
-  };
-
+  const name = user?.name || (role === "doctor" ? "Doctor" : "Patient");
   return (
-    <nav style={{
-      padding: "15px",
-      background: "#173b67",
-      color: "white",
-      display: "flex",
-      gap: "20px"
-    }}>
-      <strong>MediSlot</strong>
-
-      {token && (
-        <>
-          <Link to="/book" style={{color:"white"}}>Book Appointment</Link>
-          <Link to="/my-appointments" style={{color:"white"}}>My Appointments</Link>
-
-          {user?.role === "doctor" && (
-            <Link to="/doctor" style={{color:"white"}}>Doctor Panel</Link>
-          )}
-
-          <button onClick={handleLogout}>Logout</button>
-        </>
-      )}
-    </nav>
+    <header className="topbar">
+      <div className="topbar-inner">
+        <NavLink to={role === "doctor" ? "/doctor" : "/book"} className="brand">
+          <span className="brand-mark">✚</span><span>Medi<span>Slot</span></span>
+        </NavLink>
+        <nav className="main-nav">
+          {role === "patient" && <>
+            <NavLink to="/book">Find a doctor</NavLink>
+            <NavLink to="/my-appointments">My appointments</NavLink>
+          </>}
+          {role === "doctor" && <NavLink to="/doctor">Dashboard</NavLink>}
+        </nav>
+        <div className="topbar-actions">
+          <div className="user-chip"><span className="avatar">{name.charAt(0).toUpperCase()}</span><span className="user-name">{name}</span></div>
+          <button className="btn btn-ghost btn-small" onClick={() => { logout(); navigate("/"); }}>Log out</button>
+        </div>
+      </div>
+    </header>
   );
 }
-
-export default NavBar;

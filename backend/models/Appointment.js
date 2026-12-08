@@ -60,11 +60,26 @@ const appointmentSchema = new mongoose.Schema({
 
 }, { timestamps: true });
 
-appointmentSchema.index({
-  doctorId: 1,
-  date: 1,
-  timeSlot: 1
-});
+appointmentSchema.index(
+  {
+    doctorId: 1,
+    date: 1,
+    timeSlot: 1
+  },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: {
+        $in: [
+          "booked",
+          "checked-in",
+          "in-consultation",
+          "completed"
+        ]
+      }
+    }
+  }
+);
 
 appointmentSchema.index({
   patientId: 1,
